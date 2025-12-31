@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>跳一跳</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+
+        .game-container {
+            text-align: center;
+        }
+
+        canvas {
+            border-radius: 10px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+            background: linear-gradient(180deg, #87CEEB 0%, #E0F6FF 100%);
+        }
+
+        .score {
+            color: white;
+            font-size: 24px;
+            margin-bottom: 15px;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);
+        }
+
+        .instructions {
+            color: white;
+            font-size: 14px;
+            margin-top: 15px;
+            opacity: 0.8;
+        }
+
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 30px 50px;
+            border-radius: 15px;
+            display: none;
+            text-align: center;
+        }
+
+        #gameOver h2 {
+            margin-bottom: 15px;
+            font-size: 28px;
+        }
+
+        #gameOver button {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            font-size: 16px;
+            border-radius: 25px;
+            cursor: pointer;
+            margin-top: 15px;
+            transition: all 0.3s;
+        }
+
+        #gameOver button:hover {
+            background: #764ba2;
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <div class="score">分数: <span id="scoreDisplay">0</span></div>
+        <canvas id="gameCanvas" width="800" height="500"></canvas>
+        <div class="instructions">按住鼠标/触摸蓄力，松开跳跃！</div>
+    </div>
+
+    <div id="gameOver">
+        <h2>游戏结束！</h2>
+        <p>最终分数: <span id="finalScore">0</span></p>
+        <button onclick="restartGame()">重新开始</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const gameOverDiv = document.getElementById('gameOver');
+        const finalScoreSpan = document.getElementById('finalScore');
+
+        // 游戏常量
+        const GRAVITY = 0.5;
+        const JUMP_POWER = 15;
+        const MAX_POWER = 25;
+        const PLAYER_SIZE = 25;
+        const PLATFORM_HEIGHT = 20;
+        const PLATFORM_MIN_WIDTH = 60;
+        const PLATFORM_MAX_WIDTH = 100;
+
+        // 游戏状态
+        let gameState = {
+            score: 0,
+            isCharging: false,
+            chargePower: 0,
+            chargeDirection: 1,
+            isPlaying: true,
+            isJumping: false
+        };
+
+        // 玩家
+        let player = {
+            x: 0,
+            y: 0,
+            vx: 0,
+            vy: 0,
+            onPlatform: null
+        };
+
+        // 平台数组
+        let platforms = [];
+
+        // 相机偏移
+        let cameraOffset = 0;
+
+        // 初始化游戏
+        function initGame() {
+            gameState = {
+                score: 0,
+                isCharging: false,
+                chargePower: 0,
+                chargeDirection: 1,
+                isPlaying: true,
+                isJumping: false
+            };
+
+            cameraOffset = 0;
+
+            // 创建初始平台
+            platforms = [];
+            platforms.push({
+                x: 80,
+                y: 400,
+                width: 80,
+                height: PLATFORM_HEIGHT
+            });
+
+            // 创建第二个平台
+            platforms.push({
+                x: 200,
+                y: 380,
+                width: 70,
+                height: PLATFORM_HEIGHT
+            });
+
+            // 创建更多平台
+            for (let i = 0; i < 5; i++) {
+                addPlatform();
+            }
+
+            // 初始化玩家位置
+            player = {
+                x: platforms[0].x + platforms[0].width / 2,
+                y: platforms[0].y - PLAYER_SIZE,
+                vx: 0,
+                vy: 0,
+                onPlatform: platforms[0]
+            };
+
+            scoreDisplay.textContent = '0';
+            gameOverDiv.style.display = 'none';
+        }
+
+        // 添加新平台
+        function addPlatform() {
+            const lastPlatform = platforms[platforms.length - 1];
+            const distance = 80 + Math.random() * 80;  // 减小距离：80-160
+            const heightChange = (Math.random() - 0.5) * 60;  // 减小高度变化
+            const newPlatform = {
+                x: lastPlatform.x + distance,
+                y: Math.max(300, Math.min(450, lastPlatform.y + heightChange)),
+                width: PLATFORM_MIN_WIDTH + Math.random() * (PLATFORM_MAX_WIDTH - PLATFORM_MIN_WIDTH),
+                height: PLATFORM_HEIGHT
+            };
+            platforms.push(newPlatform);
+        }
+
+        // 绘制平台
+        function drawPlatform(platform) {
+            const screenX = platform.x - cameraOffset;
+
+            // 平台主体
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(screenX, platform.y, platform.width, platform.height);
+
+            // 平台顶部（草地区域）
+            ctx.fillStyle = '#228B22';
+            ctx.fillRect(screenX - 3, platform.y - 5, platform.width + 6, 8);
+
+            // 平台高光
+            ctx.fillStyle = '#32CD32';
+            ctx.fillRect(screenX - 3, platform.y - 5, platform.width + 6, 3);
+        }
+
+        // 绘制玩家（可爱的小棋子）
+        function drawPlayer() {
+            const screenX = player.x - cameraOffset;
+
+            // 身体
+            ctx.fillStyle = '#FF6B6B';
+            ctx.beginPath();
+            ctx.arc(screenX, player.y, PLAYER_SIZE / 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 眼睛
+            ctx.fillStyle = 'white';
+            ctx.beginPath();
+            ctx.arc(screenX - 5, player.y - 3, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(screenX + 5, player.y - 3, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 眼珠
+            ctx.fillStyle = 'black';
+            ctx.beginPath();
+            ctx.arc(screenX - 4, player.y - 2, 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(screenX + 6, player.y - 2, 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 嘴巴
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(screenX, player.y + 3, 5, 0, Math.PI);
+            ctx.stroke();
+        }
+
+        // 绘制蓄力条
+        function drawPowerBar() {
+            if (gameState.isCharging) {
+                const screenX = player.x - cameraOffset;
+                const barWidth = 60;
+                const barHeight = 10;
+                const x = screenX - barWidth / 2;
+                const y = player.y - PLAYER_SIZE - 20;
+
+                // 背景
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+                ctx.fillRect(x, y, barWidth, barHeight);
+
+                // 蓄力条
+                const powerRatio = gameState.chargePower / MAX_POWER;
+                const gradient = ctx.createLinearGradient(x, y, x + barWidth, y);
+                gradient.addColorStop(0, '#4CAF50');
+                gradient.addColorStop(0.5, '#FFC107');
+                gradient.addColorStop(1, '#F44336');
+                ctx.fillStyle = gradient;
+                ctx.fillRect(x, y, barWidth * powerRatio, barHeight);
+
+                // 边框
+                ctx.strokeStyle = 'white';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(x, y, barWidth, barHeight);
+            }
+        }
+
+        // 绘制背景云朵
+        function drawClouds() {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+
+            // 云朵1 - 随相机移动（视差效果更慢）
+            const cloud1X = 100 - cameraOffset * 0.3;
+            ctx.beginPath();
+            ctx.arc(cloud1X, 80, 25, 0, Math.PI * 2);
+            ctx.arc(cloud1X + 30, 70, 30, 0, Math.PI * 2);
+            ctx.arc(cloud1X + 60, 80, 25, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 云朵2
+            const cloud2X = 500 - cameraOffset * 0.3;
+            ctx.beginPath();
+            ctx.arc(cloud2X, 60, 20, 0, Math.PI * 2);
+            ctx.arc(cloud2X + 25, 50, 25, 0, Math.PI * 2);
+            ctx.arc(cloud2X + 50, 60, 20, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // 更新游戏
+        function update() {
+            if (!gameState.isPlaying) return;
+
+            // 更新相机位置 - 平滑跟随玩家
+            const targetCameraX = player.x - canvas.width / 4;
+            cameraOffset += (targetCameraX - cameraOffset) * 0.1;
+
+            // 蓄力逻辑
+            if (gameState.isCharging && !gameState.isJumping) {
+                gameState.chargePower += gameState.chargeDirection * 0.5;
+                if (gameState.chargePower >= MAX_POWER || gameState.chargePower <= 0) {
+                    gameState.chargeDirection *= -1;
+                }
+            }
+
+            // 跳跃物理
+            if (gameState.isJumping) {
+                player.vy += GRAVITY;
+                player.x += player.vx;
+                player.y += player.vy;
+
+                // 旋转效果
+                player.rotation = (player.rotation || 0) + 0.15;
+
+                // 检测是否落回平台高度
+                if (player.vy > 0) {
+                    for (let platform of platforms) {
+                        if (player.x > platform.x && player.x < platform.x + platform.width) {
+                            if (player.y + PLAYER_SIZE / 2 >= platform.y - 5 &&
+                                player.y + PLAYER_SIZE / 2 <= platform.y + 10) {
+                                // 成功着陆
+                                player.y = platform.y - PLAYER_SIZE;
+                                player.vy = 0;
+                                player.vx = 0;
+                                gameState.isJumping = false;
+                                player.rotation = 0;
+
+                                // 如果跳到新平台
+                                if (player.onPlatform !== platform) {
+                                    gameState.score++;
+                                    scoreDisplay.textContent = gameState.score;
+                                    player.onPlatform = platform;
+
+                                    // 移除旧平台并添加新平台
+                                    const oldIndex = platforms.indexOf(player.onPlatform);
+                                    if (oldIndex > 0) {
+                                        platforms.splice(0, oldIndex);
+                                    }
+                                    addPlatform();
+                                }
+                                return;
+                            }
+                        }
+                    }
+
+                    // 没有落到平台上，游戏结束
+                    if (player.y > canvas.height) {
+                        gameOver();
+                    }
+                }
+            }
+        }
+
+        // 渲染游戏
+        function render() {
+            // 清空画布
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 绘制背景
+            drawClouds();
+
+            // 绘制平台
+            platforms.forEach(platform => drawPlatform(platform));
+
+            // 绘制玩家
+            drawPlayer();
+
+            // 绘制蓄力条
+            drawPowerBar();
+        }
+
+        // 游戏循环
+        function gameLoop() {
+            update();
+            render();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // 游戏结束
+        function gameOver() {
+            gameState.isPlaying = false;
+            finalScoreSpan.textContent = gameState.score;
+            gameOverDiv.style.display = 'block';
+        }
+
+        // 重新开始
+        function restartGame() {
+            initGame();
+        }
+
+        // 事件监听
+        canvas.addEventListener('mousedown', (e) => {
+            if (gameState.isPlaying && !gameState.isJumping) {
+                gameState.isCharging = true;
+                gameState.chargePower = 0;
+            }
+        });
+
+        canvas.addEventListener('mouseup', (e) => {
+            if (gameState.isCharging && !gameState.isJumping) {
+                gameState.isCharging = false;
+                gameState.isJumping = true;
+
+                // 计算跳跃方向（总是向右）
+                const jumpAngle = -Math.PI / 4; // 45度角向上
+                player.vx = gameState.chargePower * Math.cos(jumpAngle) * 0.8;
+                player.vy = gameState.chargePower * Math.sin(jumpAngle);
+            }
+        });
+
+        canvas.addEventListener('mouseleave', (e) => {
+            if (gameState.isCharging && !gameState.isJumping) {
+                gameState.isCharging = false;
+            }
+        });
+
+        // 触摸事件支持
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            if (gameState.isPlaying && !gameState.isJumping) {
+                gameState.isCharging = true;
+                gameState.chargePower = 0;
+            }
+        });
+
+        canvas.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            if (gameState.isCharging && !gameState.isJumping) {
+                gameState.isCharging = false;
+                gameState.isJumping = true;
+
+                const jumpAngle = -Math.PI / 4;
+                player.vx = gameState.chargePower * Math.cos(jumpAngle) * 0.8;
+                player.vy = gameState.chargePower * Math.sin(jumpAngle);
+            }
+        });
+
+        // 启动游戏
+        initGame();
+        gameLoop();
+    </script>
+</body>
+</html>
